@@ -2,12 +2,15 @@ import numpy as np
 import tensorflow as tf
 import cv2
 import os
-from keras.api.utils import to_categorical
-from keras.api.models import Sequential
-from keras.api.layers import Dense, Conv2D, MaxPooling2D, Flatten, Dropout
-from keras.api.optimizers import Adam
-from keras.api.callbacks import EarlyStopping
+from keras.utils import to_categorical
+from keras import layers
+from keras.models import Sequential
+from keras.layers import Conv2D, MaxPooling2D, Flatten, Dense, Dropout
+from keras.optimizers import Adam
+from keras.callbacks import EarlyStopping
 import matplotlib.pyplot as plt
+from datetime import datetime
+from contextlib import redirect_stdout
 
 trainDataPath = "train"
 testDataPath = "validation"
@@ -25,9 +28,10 @@ for i, category in enumerate(folderList):
     files = os.listdir(trainDataPath+'/'+category)
     for file in files:
         #print(category+'/'+file)
-        img = cv2.imread(trainDataPath+"/"+category+'/{0}'.format(file),0)
-        X_train.append(img)
-        Y_train.append(i)
+        if file.lower().endswith(".jpg"):
+            img = cv2.imread(trainDataPath+"/"+category+'/{0}'.format(file),0)
+            X_train.append(img)
+            Y_train.append(i)
 print("Finish data load")
 
 print("Train data:")
@@ -49,9 +53,10 @@ for i, category in enumerate(folderList):
     files = os.listdir(testDataPath+'/'+category)
     for file in files:
         #print(category+'/'+file)
-        img = cv2.imread(testDataPath+"/"+category+'/{0}'.format(file),0)
-        X_test.append(img)
-        Y_test.append(i)
+            img = cv2.imread(testDataPath+"/"+category+'/{0}'.format(file),0)
+            if img is not None: 
+                X_test.append(img)
+                Y_test.append(i)
 print("Finish data load")
 
 print("Test data:")
@@ -102,15 +107,16 @@ else:
     print("No GPUs detected.")
 
 
+# Adat augmentációs layer
+data_augmentation = Sequential([
+    layers.RandomFlip("horizontal", input_shape=input_shape),
+    layers.RandomRotation(0.125),
+    layers.RandomContrast(0.1),
+])
 
 model = Sequential()
-model.add(Conv2D(input_shape=input_shape, filters=64, kernel_size=(3,3), padding="same", activation="relu"))
-model.add(Conv2D(filters=64, kernel_size=(3,3), padding="same", activation="relu"))
-model.add(MaxPooling2D(pool_size=(2,2), strides=(2,2)))
 
-model.add(Conv2D(filters=128, kernel_size=(3,3), padding="same", activation="relu"))
-model.add(Conv2D(filters=128, kernel_size=(3,3), padding="same", activation="relu"))
-model.add(MaxPooling2D(pool_size=(2,2), strides=(2,2)))
+model.add(data_augmentation)
 
 model.add(Conv2D(filters=256, kernel_size=(3,3), padding="same", activation="relu"))
 model.add(Conv2D(filters=256, kernel_size=(3,3), padding="same", activation="relu"))
@@ -130,20 +136,32 @@ model.add(MaxPooling2D(pool_size=(2,2), strides=(2,2)))
 model.add(Flatten())
 model.add(Dense(4096, activation="relu"))
 model.add(Dropout(0.5))
+model.add(Dense(6000, activation="relu"))
+model.add(Dropout(0.5))
+model.add(Dense(4096, activation="relu"))
+model.add(Dropout(0.5))
 model.add(Dense(4096, activation="relu"))
 model.add(Dense(7,activation="softmax"))
 
-print(model.summary())
+now = datetime.now()
+model_dir = "models/" + now.strftime("%Y-%m-%d_%H-%M-%S")
+os.makedirs(model_dir, exist_ok=True)
 
+#(model.summary())
+
+with open(model_dir + "/model_summary.txt", "w") as f:
+    with redirect_stdout(f):
+        model.summary()
+ 
 model.compile(optimizer=Adam(learning_rate=0.0001), loss='categorical_crossentropy', metrics=['accuracy'])
 
 batch=32
-epochs=30
+epochs=100
 
 stepsPerEpoch = np.ceil(len(X_train)/batch)
 validationSteps = np.ceil(len(X_test)/batch)
 
-stopEarly = EarlyStopping(monitor='val_accuracy' , patience=5)
+stopEarly = EarlyStopping(monitor='val_loss' , patience=5)
 
 history = model.fit(X_train,
                     Y_train,
@@ -154,6 +172,10 @@ history = model.fit(X_train,
                     shuffle=True,
                     callbacks=[stopEarly])
 
+import pandas as pd
+hist_df = pd.DataFrame(history.history)  
+hist_df.to_csv(model_dir + "/training_log.csv", index=False)
+
 #plot
 acc = history.history['accuracy']
 val_acc = history.history['val_accuracy']
@@ -161,6 +183,7 @@ loss = history.history['loss']
 val_loss = history.history['val_loss']
 
 epochs = range(len(acc))
+
 
 plt.plot(epochs, acc , 'r' , label="Train accuracy")
 plt.plot(epochs, val_acc , 'b' , label="Validation accuracy")
@@ -170,15 +193,14 @@ plt.title("Trainig and validation Accuracy")
 plt.legend(loc='lower right')
 plt.show()
 
-
-plt.plot(epochs, loss , 'r' , label="Train loss")
-plt.plot(epochs, val_loss , 'b' , label="Validation loss")
+plt.plot(epochs, loss , 'g' , label="Train loss")
+plt.plot(epochs, val_loss , 'c' , label="Validation loss")
 plt.xlabel('Epoch')
 plt.ylabel('Loss')
 plt.title("Trainig and validation Loss")
 plt.legend(loc='upper right')
 plt.show()
+plt.savefig(model_dir + "/loss.png") 
 
-
-modelFileName = "emotion.h5"
-model.save(modelFileName)
+modelFileName = model_dir + "/emotion.h5"
+model.save(modelFileName, save_format="h5")

@@ -7,3 +7,6 @@ train/neutral/*.jpg
 train/sad/*.jpg
 train/surprise/*.jpg
 validation/*
+.venv/*
+.vscode/*
+models/*
